@@ -53,6 +53,8 @@ async function initialize() {
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS products_active_created_idx ON products(active, created_at DESC);
+    CREATE TABLE IF NOT EXISTS site_popup (id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id=1), enabled BOOLEAN NOT NULL DEFAULT FALSE, image_url TEXT NOT NULL DEFAULT '', button_label TEXT NOT NULL DEFAULT '', button_url TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+    INSERT INTO site_popup(id) VALUES(1) ON CONFLICT(id) DO NOTHING;
   `);
   const productCount = await pool.query("SELECT COUNT(*)::int AS count FROM products");
   if (productCount.rows[0].count === 0) {
@@ -84,6 +86,29 @@ function auth(req, res, next) {
 function asyncRoute(fn) { return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next); }
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "animality-pets-api" }));
+app.get("/api/popup", asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query('SELECT enabled, image_url AS "imageUrl", button_label AS "buttonLabel", button_url AS "buttonUrl" FROM site_popup WHERE id=1');
+  res.set("Cache-Control", "no-store").json({ popup: rows[0] || { enabled:false, imageUrl:"", buttonLabel:"", buttonUrl:"" } });
+}));
+app.get("/api/admin/popup", auth, asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query('SELECT enabled, image_url AS "imageUrl", button_label AS "buttonLabel", button_url AS "buttonUrl" FROM site_popup WHERE id=1');
+  res.json({ popup: rows[0] || { enabled:false, imageUrl:"", buttonLabel:"", buttonUrl:"" } });
+}));
+app.put("/api/admin/popup", auth, asyncRoute(async (req, res) => {
+  const { enabled=false, imageUrl="", buttonLabel="", buttonUrl="" } = req.body || {};
+  if (typeof imageUrl!=="string" || (imageUrl && !/^https:\/\//i.test(imageUrl))) return res.status(400).json({error:"Popup image must be an HTTPS URL."});
+  if (enabled && !imageUrl.trim()) return res.status(400).json({error:"Upload a popup image before enabling it."});
+  if (typeof buttonLabel!=="string" || typeof buttonUrl!=="string" || (buttonUrl && !/^https:\/\//i.test(buttonUrl))) return res.status(400).json({error:"Button destination must be an HTTPS URL."});
+  await pool.query("UPDATE site_popup SET enabled=$1,image_url=$2,button_label=$3,button_url=$4,updated_at=NOW() WHERE id=1",[Boolean(enabled),imageUrl.trim(),buttonLabel.trim().slice(0,40),buttonUrl.trim().slice(0,1000)]);
+  res.json({success:true});
+}));
+app.post("/api/admin/popup/upload-image", auth, upload.single("image"), asyncRoute(async (req,res)=>{
+  if(!req.file) return res.status(400).json({error:"Choose a JPG, PNG or WebP image (max 8 MB)."});
+  if(!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) return res.status(503).json({error:"Image storage is not configured. Add Cloudinary credentials to Render."});
+  const result=await new Promise((resolve,reject)=>{const stream=cloudinary.uploader.upload_stream({folder:"animality-pets/popup",resource_type:"image"},(error,value)=>error?reject(error):resolve(value));stream.end(req.file.buffer);});
+  res.status(201).json({success:true,imageUrl:result.secure_url});
+}));
+
 app.get("/api/reviews", asyncRoute(async (_req, res) => {
   const { rows } = await pool.query("SELECT id, customer_name AS \"customerName\", rating, review_text AS \"reviewText\", source_url AS \"sourceUrl\", featured FROM reviews WHERE featured=TRUE ORDER BY created_at DESC LIMIT 30");
   res.set("Cache-Control", "public, max-age=60").json({ reviews: rows });
