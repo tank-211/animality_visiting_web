@@ -41,6 +41,8 @@ async function initialize() {
     CREATE TABLE IF NOT EXISTS reviews (id BIGSERIAL PRIMARY KEY, customer_name TEXT NOT NULL, rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5), review_text TEXT NOT NULL, source_url TEXT, featured BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE IF NOT EXISTS gallery_photos (id BIGSERIAL PRIMARY KEY, image_url TEXT NOT NULL, public_id TEXT NOT NULL, caption TEXT DEFAULT '', category TEXT NOT NULL DEFAULT 'Pets', created_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE IF NOT EXISTS enquiries (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT, interest TEXT, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', created_at TIMESTAMPTZ DEFAULT NOW());
+    ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS saas_sync_state TEXT;
+    ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS saas_enquiry_id TEXT;
     CREATE TABLE IF NOT EXISTS products (
       id BIGSERIAL PRIMARY KEY,
       name TEXT NOT NULL,
@@ -85,6 +87,45 @@ function auth(req, res, next) {
 }
 function asyncRoute(fn) { return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next); }
 
+// Integrated services use a separate server-side key. No credentials are exposed to visitors.
+const saasOrigin = "https://pet-platform-rho8.onrender.com";
+const saasEnabled = () => typeof process.env.ANIMALITY_WEBSITE_KEY === "string" && process.env.ANIMALITY_WEBSITE_KEY.length >= 32;
+async function saasCall(path, body) {
+  if (!saasEnabled()) throw new Error("SaaS integration is not configured");
+  const response = await fetch(saasOrigin + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { Authorization: "Bearer " + process.env.ANIMALITY_WEBSITE_KEY, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(12000), redirect: "error",
+  });
+  if (!response.ok) throw Object.assign(new Error("SaaS response"), { status: response.status });
+  return response.json();
+}
+let syncingEnquiries = false;
+async function syncNewEnquiries() {
+  if (!saasEnabled() || syncingEnquiries) return;
+  syncingEnquiries = true;
+  try {
+    // Only new submissions or explicitly retried records are selected. Legacy records remain untouched.
+    const { rows } = await pool.query("SELECT id,name,phone,email,interest,message FROM enquiries WHERE saas_sync_state='pending' ORDER BY id LIMIT 20");
+    for (const row of rows) {
+      try {
+        const result = await saasCall("/api/integrations/website/enquiries", { ...row, id: String(row.id), email: row.email || "", interest: row.interest || "General enquiry" });
+        await pool.query("UPDATE enquiries SET saas_sync_state='synced',saas_enquiry_id=$2 WHERE id=$1 AND saas_sync_state='pending'", [row.id,result.id]);
+      } catch (error) {
+        if ([400,409].includes(error.status)) {
+          await pool.query("UPDATE enquiries SET saas_sync_state='review' WHERE id=$1 AND saas_sync_state='pending'", [row.id]);
+        } else {
+          // Keep local submissions durable on an outage; retry the queue on the next interval.
+          break;
+        }
+      }
+    }
+  } catch (error) { console.error("SaaS enquiry queue unavailable:", error.code || error.name); }
+  finally { syncingEnquiries = false; }
+}
+
+
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "animality-pets-api" }));
 app.get("/api/popup", asyncRoute(async (_req, res) => {
   const { rows } = await pool.query('SELECT enabled, image_url AS "imageUrl", button_label AS "buttonLabel", button_url AS "buttonUrl" FROM site_popup WHERE id=1');
@@ -117,9 +158,32 @@ app.get("/api/gallery", asyncRoute(async (_req, res) => {
   const { rows } = await pool.query("SELECT id, image_url AS \"imageUrl\", caption, category FROM gallery_photos ORDER BY created_at DESC LIMIT 100");
   res.set("Cache-Control", "public, max-age=60").json({ photos: rows });
 }));
+app.get("/api/integration/product-image/:id", asyncRoute(async (req, res) => {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const tenant = process.env.ANIMALITY_TENANT_ID || "";
+  if (!uuid.test(tenant) || !uuid.test(req.params.id) || !saasEnabled()) return res.sendStatus(404);
+  try {
+    const response = await fetch(saasOrigin + "/api/media/products/" + tenant + "/" + req.params.id,
+      { signal: AbortSignal.timeout(12000), redirect: "error" });
+    const type = response.headers.get("content-type")?.split(";")[0];
+    if (!response.ok || !["image/jpeg", "image/png", "image/webp"].includes(type)) return res.sendStatus(404);
+    if (Number(response.headers.get("content-length")) > 8 * 1024 * 1024) return res.sendStatus(413);
+    const data = Buffer.from(await response.arrayBuffer());
+    if (data.length > 8 * 1024 * 1024) return res.sendStatus(413);
+    res.set("Cross-Origin-Resource-Policy", "cross-origin").set("Cache-Control", "public, max-age=300").type(type).send(data);
+  } catch { res.sendStatus(503); }
+}));
 app.get("/api/products", asyncRoute(async (_req, res) => {
   const { rows } = await pool.query("SELECT id,name,category,description,price::float AS price,image_url AS \"imageUrl\" FROM products WHERE active=TRUE ORDER BY created_at DESC");
-  res.set("Cache-Control", "public, max-age=60").json({ products: rows });
+  let central = [];
+  if (saasEnabled()) {
+    try {
+      const result = await saasCall("/api/integrations/website/catalog");
+      central = result.products.map(p => ({ id: "saas-" + p.id, name: p.name, category: p.category,
+        description: p.description, price: p.pricePaise / 100, imageUrl: p.imageUrl ? "https://animality-pets-website-api.onrender.com/api/integration/product-image/" + encodeURIComponent(p.id) : "", available: p.available, source: "saas" }));
+    } catch { /* Preserve the existing storefront if SaaS is asleep or unavailable. */ }
+  }
+  res.set("Cache-Control", "public, max-age=60").json({ products: [...central, ...rows] });
 }));
 app.post("/api/admin/products/upload-image", auth, upload.single("image"), asyncRoute(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Choose a JPG, PNG or WebP image (max 8 MB)." });
@@ -168,8 +232,9 @@ app.post("/api/enquiries", rateLimit({ windowMs: 60 * 60 * 1000, limit: 8, stand
   const { name, phone, email = "", interest = "General enquiry", message } = req.body || {};
   if (typeof name !== "string" || name.trim().length < 2 || typeof phone !== "string" || !/^[+0-9() -]{8,20}$/.test(phone) || typeof message !== "string" || message.trim().length < 5) return res.status(400).json({ error: "Please provide a valid name, phone number and message." });
   if (email && (typeof email !== "string" || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return res.status(400).json({ error: "Please provide a valid email address." });
-  const { rows } = await pool.query("INSERT INTO enquiries(name,phone,email,interest,message) VALUES($1,$2,$3,$4,$5) RETURNING id", [name.trim().slice(0,120), phone.trim(), email.trim().slice(0,254), String(interest).slice(0,100), message.trim().slice(0,4000)]);
+  const { rows } = await pool.query("INSERT INTO enquiries(name,phone,email,interest,message,saas_sync_state) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", [name.trim().slice(0,120), phone.trim(), email.trim().slice(0,254), String(interest).slice(0,100), message.trim().slice(0,4000), saasEnabled() ? "pending" : null]);
   res.status(201).json({ success: true, id: rows[0].id });
+  void syncNewEnquiries();
 }));
 app.post("/api/admin/login", asyncRoute(async (req, res) => {
   if (!jwtSecret) return res.status(503).json({ error: "Admin authentication is not configured." });
@@ -213,12 +278,25 @@ app.delete("/api/admin/gallery/:id", auth, asyncRoute(async (req, res) => {
   res.json({ success: true });
 }));
 app.get("/api/admin/enquiries", auth, asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT id,name,phone,email,interest,message,status,created_at AS \"createdAt\" FROM enquiries ORDER BY created_at DESC LIMIT 500");
+  const { rows } = await pool.query("SELECT id,name,phone,email,interest,message,status,saas_sync_state AS \"syncState\",created_at AS \"createdAt\" FROM enquiries ORDER BY created_at DESC LIMIT 500");
   res.json({ enquiries: rows });
+}));
+app.post("/api/admin/enquiries/:id/sync", auth, asyncRoute(async (req, res) => {
+  if (!saasEnabled()) return res.status(503).json({ error: "SaaS integration is not configured." });
+  if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid enquiry." });
+  const { rowCount } = await pool.query("UPDATE enquiries SET saas_sync_state='pending' WHERE id=$1 AND saas_sync_state IS DISTINCT FROM 'synced'", [req.params.id]);
+  if (!rowCount) return res.status(409).json({ error: "Already synced or not found." });
+  res.json({ success: true });
+  void syncNewEnquiries();
+}));
+app.get("/api/integration/health", asyncRoute(async (_req, res) => {
+  if (!saasEnabled()) return res.status(503).json({ status: "not_configured" });
+  try { await saasCall("/api/integrations/website/health"); res.json({ status: "ok" }); }
+  catch { res.status(503).json({ status: "unavailable" }); }
 }));
 app.use((err, _req, res, _next) => {
   console.error(err);
   if (err instanceof multer.MulterError) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "Image must be 8 MB or smaller." : "Invalid image upload." });
   res.status(500).json({ error: "Server error. Please try again later." });
 });
-initialize().then(() => app.listen(port, () => console.log(`Animality API listening on ${port}`))).catch(error => { console.error("Database initialization failed", error); process.exit(1); });
+initialize().then(() => app.listen(port, () => { console.log(`Animality API listening on ${port}`); if (saasEnabled()) { void syncNewEnquiries(); setInterval(() => void syncNewEnquiries(), 60_000).unref(); } })).catch(error => { console.error("Database initialization failed", error); process.exit(1); });
