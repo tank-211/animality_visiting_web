@@ -32,6 +32,7 @@ app.use(cors({ origin(origin, callback) {
   return callback(new Error("Origin is not allowed by CORS"));
 } }));
 app.use(express.json({ limit: "1mb" }));
+app.use("/api/admin/sso", rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }));
 app.use("/api/admin/login", rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) });
 
@@ -43,6 +44,7 @@ async function initialize() {
     CREATE TABLE IF NOT EXISTS enquiries (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT, interest TEXT, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', created_at TIMESTAMPTZ DEFAULT NOW());
     ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS saas_sync_state TEXT;
     ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS saas_enquiry_id TEXT;
+    ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS saas_sync_historical BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS products (
       id BIGSERIAL PRIMARY KEY,
       name TEXT NOT NULL,
@@ -54,6 +56,7 @@ async function initialize() {
       created_at TIMESTAMPTZ DEFAULT NOW(),
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS saas_product_id TEXT;
     CREATE INDEX IF NOT EXISTS products_active_created_idx ON products(active, created_at DESC);
     CREATE TABLE IF NOT EXISTS site_popup (id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id=1), enabled BOOLEAN NOT NULL DEFAULT FALSE, image_url TEXT NOT NULL DEFAULT '', button_label TEXT NOT NULL DEFAULT '', button_url TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
     INSERT INTO site_popup(id) VALUES(1) ON CONFLICT(id) DO NOTHING;
@@ -107,10 +110,10 @@ async function syncNewEnquiries() {
   syncingEnquiries = true;
   try {
     // Only new submissions or explicitly retried records are selected. Legacy records remain untouched.
-    const { rows } = await pool.query("SELECT id,name,phone,email,interest,message FROM enquiries WHERE saas_sync_state='pending' ORDER BY id LIMIT 20");
+    const { rows } = await pool.query("SELECT id,name,phone,email,interest,message,created_at,saas_sync_historical FROM enquiries WHERE saas_sync_state='pending' ORDER BY id LIMIT 20");
     for (const row of rows) {
       try {
-        const result = await saasCall("/api/integrations/website/enquiries", { ...row, id: String(row.id), email: row.email || "", interest: row.interest || "General enquiry" });
+        const result = await saasCall("/api/integrations/website/enquiries", { id: String(row.id),name:row.name,phone:row.phone,email:row.email||"",interest:row.interest||"General enquiry",message:row.message,...(row.saas_sync_historical?{historical:true,originalCreatedAt:new Date(row.created_at).toISOString()}:{}) });
         await pool.query("UPDATE enquiries SET saas_sync_state='synced',saas_enquiry_id=$2 WHERE id=$1 AND saas_sync_state='pending'", [row.id,result.id]);
       } catch (error) {
         if ([400,409].includes(error.status)) {
@@ -174,16 +177,17 @@ app.get("/api/integration/product-image/:id", asyncRoute(async (req, res) => {
   } catch { res.sendStatus(503); }
 }));
 app.get("/api/products", asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT id,name,category,description,price::float AS price,image_url AS \"imageUrl\" FROM products WHERE active=TRUE ORDER BY created_at DESC");
-  let central = [];
+  const { rows } = await pool.query("SELECT id,name,category,description,price::float AS price,image_url AS \"imageUrl\",saas_product_id AS \"saasProductId\" FROM products WHERE active=TRUE ORDER BY created_at DESC");
+  let central = [], fetchedCentral=false;
   if (saasEnabled()) {
     try {
       const result = await saasCall("/api/integrations/website/catalog");
       central = result.products.map(p => ({ id: "saas-" + p.id, name: p.name, category: p.category,
         description: p.description, price: p.pricePaise / 100, imageUrl: p.imageUrl ? "https://animality-pets-website-api.onrender.com/api/integration/product-image/" + encodeURIComponent(p.id) : "", available: p.available, source: "saas" }));
+      fetchedCentral=true;
     } catch { /* Preserve the existing storefront if SaaS is asleep or unavailable. */ }
   }
-  res.set("Cache-Control", "public, max-age=60").json({ products: [...central, ...rows] });
+  res.set("Cache-Control", "public, max-age=60").json({ products: [...central, ...rows.filter(p=>!fetchedCentral||!p.saasProductId).map(({saasProductId,...p})=>p)] });
 }));
 app.post("/api/admin/products/upload-image", auth, upload.single("image"), asyncRoute(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Choose a JPG, PNG or WebP image (max 8 MB)." });
@@ -195,10 +199,11 @@ app.post("/api/admin/products/upload-image", auth, upload.single("image"), async
   res.status(201).json({ success: true, imageUrl: result.secure_url });
 }));
 app.get("/api/admin/products", auth, asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT id,name,category,description,price::float AS price,image_url AS \"imageUrl\",active FROM products ORDER BY created_at DESC");
+  const { rows } = await pool.query("SELECT id,name,category,description,price::float AS price,image_url AS \"imageUrl\",active,saas_product_id AS \"saasProductId\" FROM products ORDER BY created_at DESC");
   res.json({ products: rows });
 }));
 app.post("/api/admin/products", auth, asyncRoute(async (req, res) => {
+  if(saasEnabled())return res.status(409).json({error:"New catalogue products must be created in central Animality SaaS."});
   const { name, category, description = "", price, imageUrl, active = true } = req.body || {};
   const amount = Number(price);
   if (typeof name !== "string" || !name.trim() || typeof category !== "string" || !category.trim() || !Number.isFinite(amount) || amount < 0 || typeof imageUrl !== "string" || !/^https:\/\//i.test(imageUrl)) {
@@ -209,6 +214,30 @@ app.post("/api/admin/products", auth, asyncRoute(async (req, res) => {
     [name.trim().slice(0,120),category.trim().slice(0,80),String(description).slice(0,2000),amount,imageUrl.trim(),Boolean(active)]
   );
   res.status(201).json({ success: true, id: rows[0].id });
+}));
+app.post("/api/admin/products/:id/link-catalogue",auth,asyncRoute(async(req,res)=>{
+  if(!saasEnabled())return res.status(503).json({error:"SaaS integration not configured."});
+  if(!/^\d{1,20}$/.test(req.params.id))return res.status(400).json({error:"Invalid product."});
+  const local=(await pool.query("SELECT id,name,price::float AS price,saas_product_id FROM products WHERE id=$1",[req.params.id])).rows[0];
+  if(!local)return res.status(404).json({error:"Product not found."});
+  if(local.saas_product_id)return res.status(409).json({error:"Product already linked."});
+  const normalize=x=>String(x).normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+  let catalogue;
+  try{catalogue=await saasCall("/api/integrations/website/catalog");}
+  catch{return res.status(503).json({error:"Central catalogue unavailable. Try again."});}
+  const candidates=catalogue.products.filter(p=>normalize(p.name)===normalize(local.name)&&p.pricePaise===Math.round(local.price*100));
+  if(candidates.length!==1)return res.status(409).json({error:"No unique name-and-price match. Review the product in SaaS first."});
+  const product=candidates[0];
+  if(req.body?.confirm!==true)return res.json({match:{id:product.id,name:product.name,pricePaise:product.pricePaise}});
+  if(req.body.productId!==product.id)return res.status(409).json({error:"Match changed. Review again."});
+  const updated=await pool.query("UPDATE products SET saas_product_id=$2 WHERE id=$1 AND saas_product_id IS NULL AND name=$3 AND price=$4",[local.id,product.id,local.name,local.price]);
+  if(!updated.rowCount)return res.status(409).json({error:"Product changed. Review again."});
+  res.json({success:true});
+}));
+app.delete("/api/admin/products/:id/link-catalogue",auth,asyncRoute(async(req,res)=>{
+  const updated=await pool.query("UPDATE products SET saas_product_id=NULL WHERE id=$1 AND saas_product_id IS NOT NULL",[req.params.id]);
+  if(!updated.rowCount)return res.status(404).json({error:"Linked product not found."});
+  res.json({success:true});
 }));
 app.put("/api/admin/products/:id", auth, asyncRoute(async (req, res) => {
   const { name, category, description = "", price, imageUrl, active = true } = req.body || {};
@@ -235,6 +264,18 @@ app.post("/api/enquiries", rateLimit({ windowMs: 60 * 60 * 1000, limit: 8, stand
   const { rows } = await pool.query("INSERT INTO enquiries(name,phone,email,interest,message,saas_sync_state) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", [name.trim().slice(0,120), phone.trim(), email.trim().slice(0,254), String(interest).slice(0,100), message.trim().slice(0,4000), saasEnabled() ? "pending" : null]);
   res.status(201).json({ success: true, id: rows[0].id });
   void syncNewEnquiries();
+}));
+app.post("/api/admin/sso", asyncRoute(async (req,res)=>{
+  if(!jwtSecret||!saasEnabled()||!process.env.ADMIN_EMAIL)return res.status(503).json({error:"SaaS sign-in is unavailable."});
+  const code=req.body?.code;
+  if(typeof code!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(code))return res.status(401).json({error:"Invalid sign-in link."});
+  const {rows}=await pool.query("SELECT id,email FROM admins WHERE email=$1",[process.env.ADMIN_EMAIL.toLowerCase().trim()]);
+  if(!rows[0])return res.status(503).json({error:"Website administrator is not configured."});
+  try{
+    const result=await saasCall("/api/integrations/website/sso",{code});
+    if(result.authorized!==true)return res.status(401).json({error:"Invalid sign-in link."});
+    res.json({token:jwt.sign({sub:String(rows[0].id),email:rows[0].email,source:"saas-owner"},jwtSecret,{expiresIn:"30m"})});
+  }catch(error){res.status(error.status===401?401:503).json({error:"SaaS sign-in expired or unavailable. Retry from SaaS."});}
 }));
 app.post("/api/admin/login", asyncRoute(async (req, res) => {
   if (!jwtSecret) return res.status(503).json({ error: "Admin authentication is not configured." });
@@ -284,7 +325,7 @@ app.get("/api/admin/enquiries", auth, asyncRoute(async (_req, res) => {
 app.post("/api/admin/enquiries/:id/sync", auth, asyncRoute(async (req, res) => {
   if (!saasEnabled()) return res.status(503).json({ error: "SaaS integration is not configured." });
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid enquiry." });
-  const { rowCount } = await pool.query("UPDATE enquiries SET saas_sync_state='pending' WHERE id=$1 AND saas_sync_state IS DISTINCT FROM 'synced'", [req.params.id]);
+  const { rowCount } = await pool.query("UPDATE enquiries SET saas_sync_historical=saas_sync_historical OR saas_sync_state IS NULL,saas_sync_state='pending' WHERE id=$1 AND saas_sync_state IS DISTINCT FROM 'synced'", [req.params.id]);
   if (!rowCount) return res.status(409).json({ error: "Already synced or not found." });
   res.json({ success: true });
   void syncNewEnquiries();
