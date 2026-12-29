@@ -187,7 +187,7 @@ app.get("/api/products", asyncRoute(async (_req, res) => {
       fetchedCentral=true;
     } catch { /* Preserve the existing storefront if SaaS is asleep or unavailable. */ }
   }
-  res.set("Cache-Control", "public, max-age=60").json({ products: [...central, ...rows.filter(p=>!fetchedCentral||!p.saasProductId).map(({saasProductId,...p})=>p)] });
+  res.set("Cache-Control", "public, max-age=60").json({ products: [...central, ...rows.filter(p=>!fetchedCentral||!p.saasProductId).map(({saasProductId,...p})=>saasProductId?{...p,priceOnEnquiry:true}:p)] });
 }));
 app.post("/api/admin/products/upload-image", auth, upload.single("image"), asyncRoute(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Choose a JPG, PNG or WebP image (max 8 MB)." });
@@ -225,11 +225,24 @@ app.post("/api/admin/products/:id/link-catalogue",auth,asyncRoute(async(req,res)
   let catalogue;
   try{catalogue=await saasCall("/api/integrations/website/catalog");}
   catch{return res.status(503).json({error:"Central catalogue unavailable. Try again."});}
-  const candidates=catalogue.products.filter(p=>normalize(p.name)===normalize(local.name)&&p.pricePaise===Math.round(local.price*100));
-  if(candidates.length!==1)return res.status(409).json({error:"No unique name-and-price match. Review the product in SaaS first."});
-  const product=candidates[0];
-  if(req.body?.confirm!==true)return res.json({match:{id:product.id,name:product.name,pricePaise:product.pricePaise}});
-  if(req.body.productId!==product.id)return res.status(409).json({error:"Match changed. Review again."});
+  const pricePaise=Math.round(local.price*100);
+  const candidates=catalogue.products.filter(p=>normalize(p.name)===normalize(local.name)&&p.pricePaise===pricePaise);
+  const asCandidate=p=>({id:p.id,name:p.name,category:p.category,pricePaise:p.pricePaise,available:p.available});
+  const input=req.body||{};
+  let product;
+  if(input.review===true){
+    if(input.confirm!==true)return res.json({local:{id:String(local.id),name:local.name,pricePaise},candidates:catalogue.products.map(asCandidate),exactId:candidates.length===1?candidates[0].id:null});
+    product=catalogue.products.find(p=>p.id===input.productId);
+    // An explicit owner choice is pinned to both current snapshots; if either
+    // product changed, the user must review again. Never modify either record.
+    if(!product||input.localName!==local.name||input.localPricePaise!==pricePaise||input.centralName!==product.name||input.centralPricePaise!==product.pricePaise)
+      return res.status(409).json({error:"Product details changed. Review both listings again."});
+  }else{
+    if(candidates.length!==1)return res.status(409).json({error:"No unique name-and-price match. Review the product in SaaS first."});
+    product=candidates[0];
+    if(input.confirm!==true)return res.json({match:asCandidate(product)});
+    if(input.productId!==product.id)return res.status(409).json({error:"Match changed. Review again."});
+  }
   const updated=await pool.query("UPDATE products SET saas_product_id=$2 WHERE id=$1 AND saas_product_id IS NULL AND name=$3 AND price=$4",[local.id,product.id,local.name,local.price]);
   if(!updated.rowCount)return res.status(409).json({error:"Product changed. Review again."});
   res.json({success:true});
