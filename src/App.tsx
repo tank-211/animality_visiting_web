@@ -173,7 +173,7 @@ function Logo({ light = false }: { light?: boolean }) {
       </span>
       <span>
         <strong>ANIMALITY</strong>
-        <small>PETS • NASHIK</small>
+        <small>PETS</small>
       </span>
     </button>
   );
@@ -208,13 +208,13 @@ function Header({ current }: { current: string }) {
       <div className="topbar">
         <div className="container topbar-inner">
           <span>
-            <MapPin size={14} /> Nashik, Maharashtra
+            <MapPin size={14} /> Welcoming enquiries worldwide
           </span>
           <span>
             Care that feels like family <PawPrint size={13} />
           </span>
           <span>
-            <Phone size={14} /> +91 98765 43210
+            <Phone size={14} /> +91 93568 74251
           </span>
         </div>
       </div>
@@ -284,7 +284,7 @@ function Hero() {
       <div className="container hero-inner">
         <div className="hero-copy">
           <span className="eyebrow light">
-            <Sparkles size={15} /> Nashik’s trusted pet family
+            <Sparkles size={15} /> For pet families everywhere
           </span>
           <h1>
             Because Every Pet Deserves <em>Extraordinary Care.</em>
@@ -347,7 +347,7 @@ function AboutSection() {
           <SectionTitle eyebrow="Our story" title="More Than Just Pet Care, We’re Family." />
           <p>
             Animality Pets was born from one simple belief: pets are not an addition to the family —
-            they are family. We help Nashik’s pet parents make confident, loving choices at every
+            they are family. We help pet parents everywhere make confident, loving choices at every
             stage.
           </p>
           <p>
@@ -382,7 +382,7 @@ function ServicesSection({ full = false }: { full?: boolean }) {
         <SectionTitle
           eyebrow="What we do"
           title="Care, Curated for Every Paw."
-          copy="A thoughtful circle of services for healthier pets and happier pet parents."
+          copy="A thoughtful circle of services for pet families everywhere. Contact us to confirm availability, delivery and in-person support in your location."
           center
         />
         <div className="services-grid">
@@ -461,7 +461,7 @@ function WhySection() {
       <div className="container">
         <SectionTitle
           eyebrow="The Animality promise"
-          title="Why Nashik’s Pet Parents Choose Us."
+          title="Why Pet Parents Choose Animality."
           center
         />
         <div className="why-grid">
@@ -511,13 +511,13 @@ function CTA() {
           </span>
           <h2>Ready to Make Your Pet’s Day Special?</h2>
           <p>
-            Visit us in Nashik or message our friendly team. The next happy tail could be yours.
+            Wherever you are, connect with our friendly team. Ask about services available in your location.
           </p>
         </div>
         <div className="button-row">
           <a
             className="btn btn-light"
-            href="https://wa.me/919876543210"
+            href="https://wa.me/919356874251"
             target="_blank"
             rel="noreferrer"
           >
@@ -539,8 +539,7 @@ function Footer() {
         <div className="footer-brand">
           <Logo light />
           <p>
-            Thoughtful care, trusted products and happy beginnings for Nashik’s pets and their
-            people.
+            Thoughtful care, trusted products and happy beginnings for pets and their people, wherever they are.
           </p>
           <div className="socials">
             <a href="#" aria-label="Instagram">
@@ -570,12 +569,12 @@ function Footer() {
         <div className="contact-list">
           <h4>Come say hello</h4>
           <p>
-            <MapPin /> College Road, Nashik,
+            <MapPin /> Based in India: College Road, Nashik,
             <br />
-            Maharashtra 422005
+            Maharashtra 422005, India
           </p>
           <p>
-            <Phone /> +91 98765 43210
+            <Phone /> +91 93568 74251
           </p>
           <p>
             <Mail /> hello@animalitypets.in
@@ -586,7 +585,7 @@ function Footer() {
         </div>
       </div>
       <div className="container copyright">
-        <span>© 2025 Animality Pets. Made with care in Nashik.</span>
+        <span>© {new Date().getFullYear()} Animality Pets. For pet families everywhere.</span>
         <span>Privacy · Terms</span>
       </div>
     </footer>
@@ -651,7 +650,7 @@ function AboutPage() {
       <PageHero
         eyebrow="About us"
         title="Built on a Love That Has Four Paws."
-        copy="A local pet-care family helping Nashik’s pets live healthier, happier lives."
+        copy="A pet-care brand based in India, welcoming pet parents everywhere."
         image={U.about}
       />
       <AboutSection />
@@ -721,7 +720,7 @@ function PetsPage() {
       <PageHero
         eyebrow="Our pets"
         title="Your New Best Friend Is Waiting."
-        copy="Meet happy, healthy companions raised and matched with responsibility."
+        copy="Enquire about companions from anywhere. Availability and transport options depend on your location."
         image={U.golden}
       />
       <PetsSection all />
@@ -775,8 +774,8 @@ function PetDetails({ id }: { id: string }) {
                 <strong>Health checked</strong>
               </div>
               <div>
-                <small>Location</small>
-                <strong>Nashik</strong>
+                <small>Pet location</small>
+                <strong>Nashik, India</strong>
               </div>
             </div>
             <h3>About this breed</h3>
@@ -787,7 +786,7 @@ function PetDetails({ id }: { id: string }) {
             </p>
             <div className="button-row">
               <Button onClick={() => go("contact")}>Send an enquiry</Button>
-              <a className="btn btn-secondary" href="https://wa.me/919876543210">
+              <a className="btn btn-secondary" href="https://wa.me/919356874251">
                 <MessageCircle size={18} /> WhatsApp
               </a>
             </div>
@@ -858,8 +857,7 @@ function ShopPage() {
           <div className="shop-note">
             <PackageCheck />
             <span>
-              <strong>Need help choosing?</strong> Message our team for a recommendation based on
-              your pet’s age, breed and routine.
+              <strong>Need help choosing?</strong> Ask us for recommendations and confirm delivery options for your country or city.
             </span>
             <Button onClick={() => go("contact")}>Ask Animality</Button>
           </div>
@@ -874,13 +872,13 @@ function PlusIcon() {
 }
 
 function ContactPage() {
-  const [sent, setSent] = useState(false);
+  const [enquiryLink, setEnquiryLink] = useState("");
   return (
     <>
       <PageHero
         eyebrow="Contact"
         title="Let’s Talk About Your Pet."
-        copy="Questions, enquiries or simply looking for advice? Our friendly Nashik team is here."
+        copy="Questions about pets, products or services? We welcome enquiries from anywhere in the world."
       />
       <section className="section cream">
         <div className="container contact-grid">
@@ -888,15 +886,19 @@ function ContactPage() {
             <SectionTitle
               eyebrow="Come say hello"
               title="We’re Always Happy to Help."
-              copy="Reach out in the way that feels easiest. We usually respond within a few hours during store timings."
+              copy="Tell us your country and city so our team can confirm the options available in your location."
             />
             <div className="contact-cards">
-              <a href="tel:+919876543210">
+              <a href="tel:+919356874251">
                 <Phone />
                 <span>
                   <small>Call our team</small>
-                  <strong>+91 98765 43210</strong>
+                  <strong>+91 93568 74251</strong>
                 </span>
+              </a>
+              <a href="https://wa.me/919356874251" target="_blank" rel="noreferrer">
+                <MessageCircle />
+                <span><small>Enquire from anywhere</small><strong>WhatsApp our team</strong></span>
               </a>
               <a href="mailto:hello@animalitypets.in">
                 <Mail />
@@ -908,8 +910,8 @@ function ContactPage() {
               <a href="https://maps.google.com" target="_blank" rel="noreferrer">
                 <MapPin />
                 <span>
-                  <small>Visit in Nashik</small>
-                  <strong>College Road, Nashik 422005</strong>
+                  <small>Business base in India</small>
+                  <strong>College Road, Nashik 422005, India</strong>
                 </span>
               </a>
             </div>
@@ -918,39 +920,49 @@ function ContactPage() {
             className="contact-form"
             onSubmit={(e) => {
               e.preventDefault();
-              setSent(true);
+              const data = new FormData(e.currentTarget);
+              const message = [
+                "Hello Animality Pets! I would like to enquire.",
+                "Name: " + String(data.get("name") || "").trim(),
+                "Country: " + String(data.get("country") || "").trim(),
+                "City: " + String(data.get("city") || "").trim(),
+                "Interested in: " + String(data.get("interest") || ""),
+                "Message: " + String(data.get("message") || "").trim(),
+              ].join("\n");
+              setEnquiryLink("https://wa.me/919356874251?text=" + encodeURIComponent(message));
             }}
           >
             <div className="form-heading">
               <span>Send an enquiry</span>
               <h2>How can we help?</h2>
             </div>
-            {sent ? (
+            {enquiryLink ? (
               <div className="success">
                 <BadgeCheck />
-                <h3>Thank you!</h3>
-                <p>Your message is on its way. Our team will be in touch shortly.</p>
-                <Button onClick={() => setSent(false)}>Send another</Button>
+                <h3>Your enquiry is ready</h3>
+                <p>Open WhatsApp and send your prepared message to our team. Nothing is sent until you confirm in WhatsApp.</p>
+                <a className="btn btn-primary" href={enquiryLink} target="_blank" rel="noreferrer"><MessageCircle size={18} /> Open WhatsApp</a>
+                <Button kind="secondary" onClick={() => setEnquiryLink("")}>New enquiry</Button>
               </div>
             ) : (
               <>
                 <label>
                   Your name
-                  <input required placeholder="Full name" />
+                  <input name="name" required maxLength={120} placeholder="Full name" />
                 </label>
                 <div className="field-row">
                   <label>
-                    Phone number
-                    <input required type="tel" placeholder="+91" />
+                    Country or region
+                    <input name="country" required maxLength={100} autoComplete="country-name" placeholder="e.g. India, UAE, UK" />
                   </label>
                   <label>
-                    Email address
-                    <input type="email" placeholder="you@email.com" />
+                    City
+                    <input name="city" required maxLength={120} autoComplete="address-level2" placeholder="Your city" />
                   </label>
                 </div>
                 <label>
                   I’m interested in
-                  <select>
+                  <select name="interest">
                     <option>Pet enquiry</option>
                     <option>Pet care & guidance</option>
                     <option>Products & accessories</option>
@@ -959,9 +971,9 @@ function ContactPage() {
                 </label>
                 <label>
                   Tell us more
-                  <textarea rows={4} placeholder="How can we help you and your pet?" />
+                  <textarea name="message" rows={4} maxLength={1500} placeholder="How can we help you and your pet?" />
                 </label>
-                <Button type="submit">Send enquiry</Button>
+                <Button type="submit">Prepare WhatsApp enquiry</Button>
               </>
             )}
           </form>
@@ -994,7 +1006,7 @@ function App() {
       <Footer />
       <a
         className="whatsapp"
-        href="https://wa.me/919876543210"
+        href="https://wa.me/919356874251"
         target="_blank"
         rel="noreferrer"
         aria-label="Chat with Animality Pets on WhatsApp"
