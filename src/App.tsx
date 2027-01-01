@@ -252,6 +252,17 @@ function Header({ current }: { current: string }) {
   );
 }
 
+const PET_PORTAL="https://animality-pets-saas.vercel.app/my/";
+function CustomerExperienceSection() {
+  return <section className="section cream"><div className="container">
+    <SectionTitle eyebrow="Animality online" title="Care at your fingertips." copy="Browse our shop, manage your pet parent account and request service appointments. Shop checkout currently supports Indian addresses; enquiries from elsewhere are welcome." center />
+    <div className="services-grid">
+      <article className="service-card"><div className="service-icon"><ShoppingBag /></div><h3>Shop pet essentials</h3><p>Explore available pet food and accessories.</p><a href={PET_PORTAL+"store"}>Browse shop <ArrowRight size={16}/></a></article>
+      <article className="service-card"><div className="service-icon"><PawPrint /></div><h3>Pet parent portal</h3><p>View orders, PawCoins, pet records and notification preferences.</p><a href={PET_PORTAL+"pet-parent"}>Open my portal <ArrowRight size={16}/></a></article>
+      <article className="service-card"><div className="service-icon"><Clock3 /></div><h3>Request an appointment</h3><p>Choose your preferred time and service; our team will confirm availability in your location.</p><a href={PET_PORTAL+"appointments"}>Request service <ArrowRight size={16}/></a></article>
+    </div>
+  </div></section>;
+}
 function SectionTitle({
   eyebrow,
   title,
@@ -560,6 +571,8 @@ function Footer() {
         </div>
         <div>
           <h4>Our services</h4>
+          <a href={PET_PORTAL}>Animality app &amp; portal</a>
+          <a href={PET_PORTAL+"appointments"}>Appointments</a>
           {services.slice(0, 5).map((x) => (
             <button key={x.title} onClick={() => go("services")}>
               {x.title}
@@ -598,6 +611,7 @@ function HomePage() {
       <Hero />
       <AboutSection />
       <ServicesSection />
+      <CustomerExperienceSection />
       <PetsSection />
       <WhySection />
       <GallerySection />
